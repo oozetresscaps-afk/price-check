@@ -62,7 +62,17 @@ function prepare(d) {
   return d;
 }
 
-const market = (c, p, k) => c.p[p]?.[k] ?? null;
+/* TCGplayer only publishes a market price for Near Mint on Japanese cards. For other conditions,
+   fall back to the median of that condition's recent sales (2 or more), labeled "sold avg". */
+function bench(c, p, k) {
+  const m = c.p[p]?.[k];
+  if (m != null) return { v: m, kind: "market" };
+  const v = c.s.filter((s) => s[1] === p && s[0] === k).map((s) => s[2]).sort((a, b) => a - b);
+  if (v.length < 2) return { v: null, kind: "market" };
+  const mid = v.length >> 1;
+  return { v: v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2, kind: "sold avg", n: v.length };
+}
+const market = (c, p, k) => bench(c, p, k).v;
 const lowest = (c, p, k) => c.l[p]?.[k] || null;            // [price, shipping]
 const lastSale = (c, p, k) => c.s.find((s) => s[1] === p && s[0] === k) || null;
 const anySale = (c, p) => c.s.find((s) => s[1] === p) || null;
@@ -144,7 +154,7 @@ function rowHTML({ c, p }) {
   return `<button class="row${dp != null ? " deal" : ""}" type="button" data-id="${c.id}" data-p="${esc(p)}">
     ${c.img ? `<img class="thumb" src="img/${c.id}.jpg" alt="" loading="lazy" decoding="async" width="64" height="89">` : `<span class="thumb"></span>`}
     <span class="who"><span class="name">${esc(c.name)}</span><span class="meta">${esc([c.abbr, c.num].filter(Boolean).join(" "))}${c.rarity ? `, ${esc(c.rarity)}` : ""}</span>${tag ? `<span class="ptag">${esc(tag)}</span>` : ""}</span>
-    <span class="val"><span class="price${m == null ? " none" : ""}">${fmt(m)}</span><small>${k} market</small></span>
+    <span class="val"><span class="price${m == null ? " none" : ""}">${fmt(m)}</span><small>${k} ${bench(c, p, k).kind}</small></span>
     <span class="stats">
       ${dp != null ? `<span class="dealtag">🔥 ${Math.round(dp * 100)}% under market</span>` : ""}
       <span class="stat${tcgWins ? " win" : ""}">TCGplayer <b>${lo ? fmt(loT) : "none"}</b>${lo ? " shipped" : ` in ${k}`}</span>
@@ -159,7 +169,7 @@ function renderList() {
   const el = $("list");
   if (!state.data) { el.innerHTML = `<div class="empty"><strong>No prices yet</strong>Connect to the internet and tap ↻. After that kira works offline too.</div>`; $("count").textContent = ""; return; }
   const rows = filtered();
-  $("count").textContent = `${rows.length.toLocaleString()} ${rows.length === 1 ? "card" : "cards"}${state.deal ? " under market" : ""}, ${state.cond}`;
+  $("count").textContent = `${rows.length.toLocaleString()} ${rows.length === 1 ? "card" : "cards"}${state.deal ? (state.cond === "NM" ? " under market" : " under market or sold avg") : ""}, ${state.cond}`;
   if (!rows.length) {
     el.innerHTML = state.deal
       ? `<div class="empty"><strong>No deals right now</strong>Nothing in ${state.cond} is listed under market on TCGplayer here. Try another condition or set.</div>`
@@ -182,9 +192,9 @@ function renderCard() {
   const { c, p } = view, k = state.cond;
   const eb = ebayFor(c, p);
   const rows = CONDS.map(([ck]) => {
-    const m = market(c, p, ck), lo = lowest(c, p, ck), s = lastSale(c, p, ck);
+    const b = bench(c, p, ck), m = b.v, lo = lowest(c, p, ck), s = lastSale(c, p, ck);
     const cls = [ck === k ? "cur" : "", dealPct(c, p, ck) != null ? "deal" : ""].filter(Boolean).join(" ");
-    return `<tr${cls ? ` class="${cls}"` : ""}><td>${ck}</td><td>${fmt(m)}</td>
+    return `<tr${cls ? ` class="${cls}"` : ""}><td>${ck}</td><td>${fmt(m)}${m != null && b.kind !== "market" ? `<small>sold avg of ${b.n}</small>` : ""}</td>
       <td>${lo ? `${fmt(lo[0])}<small>${lo[1] ? `+${fmt(lo[1])} ship` : "free ship"}</small>` : "—"}</td>
       <td>${s ? `${fmt(s[2])}<small>${shortDate(s[3])}</small>` : "—"}</td></tr>`;
   }).join("");
@@ -198,7 +208,7 @@ function renderCard() {
     </div>
     ${c.prints.length > 1 ? `<div class="segp">${c.prints.map((x) => `<button class="chip" type="button" data-print="${esc(x)}" aria-pressed="${x === p}">${esc(ptag(x) || "Normal")}</button>`).join("")}</div>` : ""}
     <table><thead><tr><th>Cond.</th><th>Market</th><th>TCGplayer low</th><th>Last sold</th></tr></thead><tbody>${rows}</tbody></table>
-    <p class="fine">Green rows are under market right now. TCGplayer low is the cheapest copy listed in that condition, shipping to the US.</p>
+    <p class="fine">Green rows are under market right now. TCGplayer only gives Near Mint market prices for Japanese cards, so other conditions use the middle of their recent sales ("sold avg") when there are at least two. TCGplayer low is the cheapest copy listed in that condition, shipping to the US.</p>
     <div class="btns">
       <button class="btn pri${added ? " on" : ""}" type="button" data-addcart>${added ? `✓ In compare cart (${k})` : `Add to compare cart (${k})`}</button>
       <a class="btn" href="${tcgUrl(c)}" target="_blank" rel="noopener">Open on TCGplayer</a>

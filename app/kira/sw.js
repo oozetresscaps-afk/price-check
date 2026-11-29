@@ -1,6 +1,6 @@
 /* kira offline support: app files and prices load from the phone first,
    then update in the background whenever there is a connection. */
-const VERSION = "v1";
+const VERSION = "v2";
 const SHELL = `kira-shell-${VERSION}`;
 const DATA = "kira-data";
 const IMG = "kira-img";
