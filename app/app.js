@@ -21,7 +21,7 @@ const PRINT_STYLE = {
 };
 const pstyle = (p) => PRINT_STYLE[p] || { tag: p, short: p, cls: "pr-other" };
 const pOrder = (p) => { const i = PRINT_ORDER.indexOf(p); return i < 0 ? 50 : i; };
-const SORTS = { num: "Sort: Number", price: "Sort: Price" };
+const SORTS = { num: "Sort: Number", price: "Sort: Price", deal: "Sort: Best deal" };
 const SMUG = [
   "Hmph. You're back. N-not that I was waiting or anything.",
   "It's not like I saved these prices for YOU. They just… happened to be saved.",
@@ -58,6 +58,7 @@ const state = {
   sort: store.get("sort", "num"),
   theme: store.get("theme", "dark"),
   own: "all",
+  deal: store.get("deal", false),
   q: "",
   coll: migrateColl(store.get("coll", null)),
   fetchedOk: false,
@@ -207,6 +208,16 @@ function lowestAny(c, p) {
   }
   return best;
 }
+/* a deal: the cheapest TCGplayer copy, shipping included, costs less than market */
+function dealPct(c, p, cond) {
+  const m = market(c, p, cond), lo = lowest(c, p, cond);
+  if (!m || !lo) return null;
+  const total = lo[0] + lo[1];
+  return total <= m * 0.98 && m - total >= 0.25 ? (m - total) / m : null;   // at least 2% and 25¢ under
+}
+/* eBay listings aren't split by printing, so show them on the card's main version only */
+const ebayFor = (c, p) => (c.e?.length && p === c.prints[0]) ? c.e : null;
+const ebaySold = (c) => `https://www.ebay.com/sch/i.html?LH_Sold=1&LH_Complete=1&_nkw=${encodeURIComponent(`${c.name} ${c.tab === "Vending" || c.tab === "VS" ? `${c.tab} japanese` : (c.num || "").split("/")[0] + " pokemon"}`)}`;
 const owned = (c, p) => (state.coll?.items?.[c.id] || []).filter((it) => !p || it[0] === p);
 const ownedQty = (c, p) => owned(c, p).reduce((n, it) => n + it[2], 0);
 
@@ -348,6 +359,7 @@ function renderControls() {
   if (!tabs.includes(state.tab)) state.tab = "all";
   let chips = tabs.map((t) =>
     `<button class="set-chip" type="button" data-tab="${esc(t)}" aria-pressed="${t === state.tab}">${t === "all" ? "All" : esc(TAB_LABEL[t] || t)}</button>`).join("");
+  chips += `<span class="chip-gap" aria-hidden="true"></span><button class="set-chip dealchip" type="button" data-deal aria-pressed="${state.deal}">🔥 Deals</button>`;
   if (state.coll) {
     chips += `<span class="chip-gap" aria-hidden="true"></span>`
       + `<button class="set-chip" type="button" data-own="need" aria-pressed="${state.own === "need"}">🎯 Need</button>`
@@ -400,7 +412,9 @@ function filtered() {
       ? (q.includes("/") ? c.num.toLowerCase().startsWith(q) : c.nk === q || c.nk.replace(/[a-z]$/, "") === q)
       : c.key.includes(q));
   }
+  if (state.deal) list = list.filter(({ c, p }) => dealPct(c, p, state.cond) != null);
   if (state.sort === "price") list = [...list].sort((a, b) => (market(b.c, b.p, state.cond) ?? -1) - (market(a.c, a.p, state.cond) ?? -1));
+  if (state.sort === "deal") list = [...list].sort((a, b) => (dealPct(b.c, b.p, state.cond) ?? -1) - (dealPct(a.c, a.p, state.cond) ?? -1));
   return list;
 }
 
@@ -412,16 +426,22 @@ function rowHTML({ c, p }) {
   const s = lastSale(c, p, cond);
   const sAny = s ? null : anySale(c, p);
   const qty = ownedQty(c, p);
+  const dp = dealPct(c, p, cond);
+  const eb = ebayFor(c, p)?.[0];
+  const loT = lo ? lo[0] + lo[1] : null;
+  const beats = eb && loT != null && loT < eb[0] + eb[1] - 0.004;
   const img = c.img
     ? `<img class="thumb" src="img/${c.id}.jpg" alt="" loading="lazy" decoding="async" width="50" height="70">`
     : `<span class="thumb"></span>`;
   const low = lo ? `🛒 <b>${fmt(lo[0])}</b> low` : loAny ? `🛒 <b>${fmt(loAny[0])}</b> ${loAny[2]}` : `🛒 none listed`;
   const sold = s ? `🏷️ <b>${fmt(s[2])}</b> ${shortDate(s[3])}` : sAny ? `🏷️ <b>${fmt(sAny[2])}</b> ${sAny[0]}, ${shortDate(sAny[3])}` : `🏷️ no sales yet`;
-  return `<button class="row ${st.cls}${qty ? " have" : ""}" type="button" data-id="${c.id}" data-p="${esc(p)}">
+  const ebay = eb ? `<span class="stat${beats ? "" : " ebwin"}">eBay <b>${fmt(eb[0] + eb[1])}</b> shipped</span>` : "";
+  const dealTag = dp != null ? `<span class="dealtag">🔥 ${Math.round(dp * 100)}% under market${beats ? ", beats eBay" : ""}</span>` : "";
+  return `<button class="row ${st.cls}${qty ? " have" : ""}${dp != null ? " deal" : ""}" type="button" data-id="${c.id}" data-p="${esc(p)}">
     <span class="thumbwrap">${img}${st.cls !== "pr-normal" ? `<span class="thumb-foil" aria-hidden="true"></span>` : ""}${qty ? `<span class="owned" aria-label="You have ${qty}">${qty > 1 ? "×" + qty : "✓"}</span>` : ""}</span>
     <span class="who"><span class="name">${esc(c.name)}</span><span class="meta">${esc([c.abbr, c.num].filter(Boolean).join(" "))}${c.rarity ? ", " + esc(c.rarity) : ""}</span>${st.tag ? `<span class="ptag">${st.tag}</span>` : ""}</span>
     <span class="val"><span class="price${m == null ? " none" : ""}">${fmt(m)}</span><small>market</small></span>
-    <span class="stats"><span class="stat">${low}</span><span class="stat">${sold}</span></span>
+    <span class="stats">${dealTag}<span class="stat">${low}</span><span class="stat">${sold}</span>${ebay}</span>
   </button>`;
 }
 
@@ -434,7 +454,7 @@ function renderList(animate) {
     return;
   }
   const rows = filtered();
-  const suffix = state.own === "need" ? " you still need" : state.own === "have" ? " you have" : "";
+  const suffix = (state.own === "need" ? " you still need" : state.own === "have" ? " you have" : "") + (state.deal ? " under market" : "");
   $("count").textContent = `${rows.length.toLocaleString()} cards${suffix}, ${state.cond} prices`;
   if (!rows.length) {
     const msg = state.own === "need" && !state.q ? ["You've got them all!", "…I'm not impressed. Okay, a little impressed. 🎉"]
@@ -510,6 +530,13 @@ function renderCard() {
       <div id="askoff"></div>
       <button class="btn addcart" type="button" data-addcart>${addCartLabel()}</button>
     </div>
+    <section class="sales ebay">
+      <h3>eBay right now</h3>
+      ${ebayFor(c, p) ? `<ol>${c.e.map((x) => `<li><a href="${esc(x[2])}" target="_blank" rel="noopener"><span class="t">${esc(x[3])}</span><span class="p">${fmt(x[0] + x[1])}<small>${x[1] ? `incl. ${fmt(x[1])} ship` : "free ship"}</small></span></a></li>`).join("")}</ol>
+        <p class="fine">Cheapest ungraded Buy It Now listings that look like this card, checked ${ago(state.data.ebayUpdated)}. eBay doesn't say printing or condition, so check the photos.</p>`
+        : `<p class="none">${c.e?.length ? "eBay listings are shown on this card's main version." : state.data.ebayUpdated ? "No matching eBay listing found." : "eBay prices aren't set up yet."}</p>`}
+      <a class="btn ghost" href="${ebaySold(c)}" target="_blank" rel="noopener">See eBay sold prices</a>
+    </section>
     <section class="sales">
       <h3>🏷️ Recent sales</h3>
       ${sales.length ? `<ol>${sales.map((s) => `<li><span>${shortDate(s[3])}</span><span class="k">${s[0]}</span><span class="p">${fmt(s[2])}</span></li>`).join("")}</ol>`
@@ -1019,6 +1046,12 @@ onViewport();
 /* ================= events ================= */
 
 $("sets").addEventListener("click", (e) => {
+  const dl = e.target.closest("[data-deal]");
+  if (dl) {
+    state.deal = !state.deal; store.set("deal", state.deal);
+    dl.setAttribute("aria-pressed", String(state.deal));
+    renderList(true); return;
+  }
   const own = e.target.closest("[data-own]");
   if (own) {
     state.own = state.own === own.dataset.own ? "all" : own.dataset.own;
@@ -1058,7 +1091,7 @@ $("condition").addEventListener("click", (e) => {
   const l = COND_LINES[state.cond]; say(l[Math.floor(Math.random() * l.length)]);
 });
 $("sort").addEventListener("click", () => {
-  state.sort = state.sort === "num" ? "price" : "num"; store.set("sort", state.sort);
+  state.sort = { num: "price", price: "deal", deal: "num" }[state.sort] || "num"; store.set("sort", state.sort);
   $("sort").textContent = SORTS[state.sort];
   window.scrollTo({ top: 0, behavior: reduceMotion.matches ? "auto" : "smooth" });
   renderList(true);

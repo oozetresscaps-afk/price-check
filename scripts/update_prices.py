@@ -17,6 +17,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
@@ -78,6 +79,16 @@ DELAY = 0.2              # seconds between requests, to stay polite
 SKIP_SALES = os.environ.get("SKIP_SALES") == "1"
 SKIP_LISTINGS = os.environ.get("SKIP_LISTINGS") == "1"
 SKIP_IMAGES = os.environ.get("SKIP_IMAGES") == "1"
+
+# eBay (optional). Needs a free eBay developer app's keys saved as GitHub secrets
+# EBAY_CLIENT_ID and EBAY_CLIENT_SECRET. Without them the eBay step is skipped.
+EBAY_ID = os.environ.get("EBAY_CLIENT_ID", "").strip()
+EBAY_SECRET = os.environ.get("EBAY_CLIENT_SECRET", "").strip()
+EBAY_EVERY_HOURS = 12    # eBay allows 5,000 searches a day; twice a day keeps well under it
+EBAY_TOKEN_URL = "https://api.ebay.com/identity/v1/oauth2/token"
+EBAY_SEARCH_URL = "https://api.ebay.com/buy/browse/v1/item_summary/search"
+EBAY_CATEGORY = "183454"  # CCG Individual Cards
+EBAY_SKIP_WORDS = re.compile(r"(?i)\b(lot|lots|proxy|custom|orica|fan ?art|digital|psa|bgs|cgc|sgc|graded|bulk|choose|pick|you pick|mystery|repack|sticker|sleeve|binder|empty|playmat|coin|code card)\b")
 
 
 def log(msg):
@@ -177,6 +188,9 @@ def short_abbr(rule, name):
     return rule["abbr"]
 
 
+JP_SCAN = []
+
+
 def find_sets(previous_sets):
     """Look up the extra sets by name in TCGplayer's catalogue."""
     found, errors = [], []
@@ -192,6 +206,10 @@ def find_sets(previous_sets):
             log(f"Could not list sets for category {cat}: {describe(e)}")
     candidates = [f"{name} ({sid}, cat {cat})" for cat, rows in names_by_cat.items() for sid, name, _ in rows
                   if re.search(r"(?i)vend|sheet|\bvs\b|wotc|wizards", name)]
+    # Japanese sets that may hold vintage exclusives (promos, web, decks), to pick from by hand
+    global JP_SCAN
+    JP_SCAN = [f"{name} ({sid})" for sid, name, _ in names_by_cat.get(85, [])
+               if re.search(r"(?i)promo|\bweb\b|jumbo|corocoro|old back|unnumbered|intro|starter|half deck|gift|trainer|fan club|mcdonald|e-card|card e\b|\bp\b|\bt\b", name)]
     seen = {s["id"] for s in SETS}
     for rule in FIND:
         for cat in rule["cats"]:
@@ -451,6 +469,89 @@ def save_image(pid):
     return True
 
 
+def ebay_token():
+    import base64
+    auth = base64.b64encode(f"{EBAY_ID}:{EBAY_SECRET}".encode()).decode()
+    body = urllib.parse.urlencode({"grant_type": "client_credentials",
+                                   "scope": "https://api.ebay.com/oauth/api_scope"}).encode()
+    req = urllib.request.Request(EBAY_TOKEN_URL, data=body, method="POST", headers={
+        "Authorization": f"Basic {auth}", "Content-Type": "application/x-www-form-urlencoded"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read())["access_token"]
+
+
+EBAY_HINT = {"Vending": "vending", "VS": "vs"}   # word a Japanese listing title must also have
+
+
+def ebay_query(card, japanese, hint=None):
+    name = re.sub(r"\s*\[[^\]]*\]|\s*\([^)]*\)", "", card["name"]).strip()
+    num = (card.get("num") or "").split("/")[0].lstrip("0")
+    parts = [name]
+    if num and not japanese:
+        parts.append(num)
+    if hint:
+        parts.append(hint)
+    parts.append("japanese" if japanese else "pokemon")
+    return " ".join(parts), name
+
+
+def fetch_ebay(card, japanese, token, hint=None, set_name=""):
+    """Cheapest ungraded Buy It Now listings on eBay US that look like this card: [[price, ship, url, title], ...]."""
+    q, name = ebay_query(card, japanese, hint)
+    params = {"q": q, "category_ids": EBAY_CATEGORY, "sort": "price", "limit": "50",
+              "filter": "buyingOptions:{FIXED_PRICE},deliveryCountry:US,priceCurrency:USD,price:[0.5..]"}
+    req = urllib.request.Request(f"{EBAY_SEARCH_URL}?{urllib.parse.urlencode(params)}", headers={
+        "Authorization": f"Bearer {token}", "X-EBAY-C-MARKETPLACE-ID": "EBAY_US",
+        "X-EBAY-C-ENDUSERCTX": "contextualLocation=country=US"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        data = json.loads(resp.read())
+    words = [w for w in re.findall(r"[a-z0-9]+", name.lower()) if len(w) > 1 and w not in {"s", "the", "of"}]
+    num = (card.get("num") or "").split("/")[0].lstrip("0")
+    found = []
+    for it in data.get("itemSummaries", []) or []:
+        title = it.get("title") or ""
+        low = title.lower()
+        if EBAY_SKIP_WORDS.search(title):
+            continue
+        if not all(w in re.sub(r"[^a-z0-9]+", " ", low) for w in words):
+            continue
+        if japanese and not re.search(r"(?i)japan|jp\b|jpn|japanese", title):
+            continue
+        if hint and not re.search(rf"(?i)\b{hint}\b", title):
+            continue
+        if num and not japanese:
+            if not re.search(rf"(?<!\d)0*{re.escape(num)}(?!\d)", title):
+                continue
+            total = (card.get("num") or "").partition("/")[2]
+            set_word = (set_name.split() or [""])[0].lower()
+            if total and total not in low and not (set_word and set_word in low) and "promo" not in low:
+                continue
+        try:
+            price = round(float(it["price"]["value"]), 2)
+        except (KeyError, TypeError, ValueError):
+            continue
+        ship = 0.0
+        for opt in it.get("shippingOptions") or []:
+            try:
+                ship = round(float(opt["shippingCost"]["value"]), 2)
+                break
+            except (KeyError, TypeError, ValueError):
+                pass
+        found.append([price, ship, it.get("itemWebUrl") or "", title[:90]])
+    found.sort(key=lambda x: x[0] + x[1])
+    return found[:3]
+
+
+def due(stamp, hours):
+    if not stamp:
+        return True
+    try:
+        then = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return True
+    return datetime.now(timezone.utc) - then >= timedelta(hours=hours) - timedelta(minutes=30)
+
+
 def upgrade_old(card):
     """Data from before printing names were stored used N/R/H codes."""
     names = {"N": "Normal", "R": "Reverse Holofoil", "H": "Holofoil"}
@@ -472,6 +573,7 @@ def main():
     extra, set_errors, candidates = find_sets(old.get("sets", []))
     all_sets = sorted(SETS + extra, key=lambda s: (TAB_ORDER.index(s["tab"]) if s["tab"] in TAB_ORDER else 99, s["name"]))
     cat_of = {s["id"]: s.get("cat", 3) for s in all_sets}
+    set_of = {s["id"]: s for s in all_sets}
 
     cards, sets_out, price_failures, search_debug = [], [], 0, {}
     for s in all_sets:
@@ -542,6 +644,36 @@ def main():
     log(f"Lowest listed: {diag['listingsOk']} updated ({diag['listingsEmpty']} with no listings), "
         f"{diag['listingsFailed']} kept from before")
 
+    ebay_updated = old.get("ebayUpdated")
+    diag["ebay"] = "skipped: no EBAY_CLIENT_ID / EBAY_CLIENT_SECRET secrets" if not (EBAY_ID and EBAY_SECRET) else None
+    for card in cards:
+        card["e"] = previous.get(card["id"], {}).get("e", [])
+    if EBAY_ID and EBAY_SECRET and due(ebay_updated, EBAY_EVERY_HOURS):
+        try:
+            token = ebay_token()
+            ok = failed = hits = 0
+            for card in cards:
+                try:
+                    sset = set_of.get(card["set"], {})
+                    card["e"] = fetch_ebay(card, cat_of.get(card["set"], 3) == 85, token,
+                                           EBAY_HINT.get(sset.get("tab")), sset.get("name", ""))
+                    ok += 1
+                    hits += bool(card["e"])
+                except Exception as e:
+                    failed += 1
+                    if failed <= 3:
+                        log(f"eBay failed for {card['name']} ({card['id']}): {describe(e)}")
+                time.sleep(DELAY)
+            if ok:
+                ebay_updated = now
+            diag["ebay"] = f"{ok} searched, {hits} with a match, {failed} failed"
+        except Exception as e:
+            diag["ebay"] = f"sign-in failed: {describe(e)}"
+        log(f"eBay: {diag['ebay']}")
+    elif EBAY_ID and EBAY_SECRET:
+        diag["ebay"] = f"kept from {ebay_updated} (checks every {EBAY_EVERY_HOURS} hours)"
+    diag["jpSetScan"] = JP_SCAN[:200]
+
     images = 0
     os.makedirs(IMG_DIR, exist_ok=True)
     for card in cards:
@@ -556,6 +688,7 @@ def main():
         "updated": now if price_failures < len(all_sets) else old.get("updated", now),
         "salesUpdated": now if diag["salesOk"] else old.get("salesUpdated"),
         "listingsUpdated": now if diag["listingsOk"] else old.get("listingsUpdated"),
+        "ebayUpdated": ebay_updated,
         "source": "TCGplayer",
         "diag": diag,
         "sets": sets_out,

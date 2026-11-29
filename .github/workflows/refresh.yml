@@ -30,8 +30,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Pull TCGplayer prices and last sold
+      - name: Pull TCGplayer prices and last sold (and eBay, if its keys are saved)
         run: python scripts/update_prices.py
+        env:
+          EBAY_CLIENT_ID: ${{ secrets.EBAY_CLIENT_ID }}
+          EBAY_CLIENT_SECRET: ${{ secrets.EBAY_CLIENT_SECRET }}
 
       - name: Save new data to the repo
         run: |

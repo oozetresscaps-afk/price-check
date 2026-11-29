@@ -18,6 +18,8 @@ Live at **https://oozetresscaps-afk.github.io/price-check/**
 - **Set chips** at the top, **condition** at the bottom. Every printing is listed, with reverse holos, holos and 1st Editions tinted so they stand out. Each card shows market price, 🛒 the cheapest listing on TCGplayer, and 🏷️ the last sale for that exact printing and condition.
 - **Tap a card** for every condition side by side, recent sales, and a **🏪 Table price** box. Type what the vendor is asking and it tells you whether that beats buying online (with shipping) and what percent of market it is.
 - **🤝 hagl** (top right): **Quick %** turns a vendor's price into 85%, 90% and 95% offers. **Cart** holds the cards on a vendor's table, each with its own condition and sticker price, and totals market, the cost of buying them all on TCGplayer at the lowest listing (with shipping), their stickers or a lot price, plus 85/90/95% offers on the lot. Add cards by searching in the cart or with **Add to hagl cart** on any card. The cart is saved on the phone.
+- **🔥 Deals**: a card turns green when the cheapest TCGplayer copy, shipping included, is at least 2% (and 25¢) under market in the condition you picked. The tag says how far under, and "beats eBay" when it's also cheaper than eBay. Tap the **🔥 Deals** chip to see only those, or **Sort: Best deal** to put the biggest discounts first.
+- **eBay**: rows show the cheapest matching eBay Buy It Now, shipped, and the card sheet lists the three cheapest with links, plus a button to eBay's sold listings. eBay doesn't give out sold prices through its API, and its listings don't say printing or condition, so the eBay price shows on each card's main version only.
 - **📚 Your collection**: import your Collectr CSV export and owned cards get a ✓ badge. The **🎯 Need** and **✅ Have** chips filter to what you're missing or already own, per printing. The collection stays on the phone; it is never uploaded.
 
 ## How the data works
@@ -27,6 +29,15 @@ Live at **https://oozetresscaps-afk.github.io/price-check/**
 - **Sold** comes from TCGplayer's latest sales for the card. It's the item price without shipping.
 - These are TCGplayer's public website feeds, not an official API, so they can change without notice. If part of a refresh fails, the job keeps the previous data so the app never goes blank. The job log in the Actions tab shows how many cards were updated.
 - To refresh right before a show, open **Actions → Refresh prices and publish app → Run workflow**. A run takes about 10 to 15 minutes.
+
+## Turning on eBay prices
+
+1. Sign in at **developer.ebay.com** with your eBay account and create an application keyset under **Production** (it's free).
+2. Copy the **App ID (Client ID)** and **Cert ID (Client Secret)**.
+3. In this repo, open **Settings → Secrets and variables → Actions → New repository secret** and add `EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET`.
+4. Run **Actions → Refresh prices and publish app → Run workflow**.
+
+eBay is checked every 12 hours to stay under its 5,000 searches a day. The job log line starting with `eBay:` says how many cards found a match.
 
 ## Making changes
 
