@@ -36,10 +36,35 @@ FIND = [
 TAB_ORDER = ["Expedition", "Aquapolis", "Skyridge", "Promos", "Vending", "VS"]
 LANG = {3: (1, "English"), 85: (7, "Japanese")}
 
+# PROFILE picks which app the job feeds: showy (default) or kira, the Japanese-exclusives app.
+PROFILE = os.environ.get("PROFILE", "showy")
+if PROFILE == "kira":
+    SETS = []
+    FIND = [
+        {"cats": [85], "pattern": r"(?i)vending|expansion sheet", "tab": "Vending", "abbr": "Vend"},
+        {"cats": [85], "pattern": r"^(Pok[eé]mon |Pokemon Card )?VS$", "tab": "VS", "abbr": "VS"},
+        {"cats": [85], "pattern": r"^(Pok[eé]mon |Pokemon Card )?[Ww]eb$", "tab": "Web", "abbr": "Web"},
+        {"cats": [85], "pattern": r"^([PTJ] Promotional cards|Unnumbered Promotional cards|CoroCoro Promotional Cards|Pokemon Card Information Promotional cards"
+                                  r"|Pokemon Card Fan Club|Japanese CD Promo|Trainer Prize Cards|Player Placement Trainer Promos|McDonald's Pok[eé]mon-e Minimum Pack)$",
+         "tab": "Promos", "abbr": "Promo"},
+        {"cats": [85], "pattern": r"^(Intro Pack (Neo )?\(|Quick Starter Gift Set)", "tab": "Decks", "abbr": "Deck"},
+    ]
+    KIRA_ABBR = {
+        "P Promotional cards": "P promo", "T Promotional cards": "T promo", "J Promotional cards": "J promo",
+        "Unnumbered Promotional cards": "Unnumbered", "CoroCoro Promotional Cards": "CoroCoro",
+        "Pokemon Card Information Promotional cards": "Card Info", "Pokemon Card Fan Club": "Fan Club",
+        "Japanese CD Promo": "CD promo", "Trainer Prize Cards": "Trophy", "Player Placement Trainer Promos": "Placement",
+        "Pokemon Web": "web", "Intro Pack (Bulbasaur)": "Intro Bulbasaur", "Intro Pack (Squirtle)": "Intro Squirtle",
+        "Intro Pack Neo (Chikorita)": "Intro Neo Chikorita", "Intro Pack Neo (Totodile)": "Intro Neo Totodile",
+        "Quick Starter Gift Set (Green Deck)": "QSG Green", "Quick Starter Gift Set (Red Deck)": "QSG Red",
+    }
+    TAB_ORDER = ["Vending", "VS", "Web", "Promos", "Decks"]
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, "app")
-DATA_FILE = os.path.join(APP, "data", "prices.json")
-IMG_DIR = os.path.join(APP, "img")
+APP_DIR = os.path.join(APP, "kira") if PROFILE == "kira" else APP
+DATA_FILE = os.path.join(APP_DIR, "data", "prices.json")
+IMG_DIR = os.path.join(APP_DIR, "img")
 
 SETNAMES_URL = "https://mpapi.tcgplayer.com/v2/Catalog/SetNames?categoryId={cat}&active=true"
 PRICE_URLS = [
@@ -82,7 +107,7 @@ SKIP_IMAGES = os.environ.get("SKIP_IMAGES") == "1"
 
 # eBay (optional). Needs a free eBay developer app's keys saved as GitHub secrets
 # EBAY_CLIENT_ID and EBAY_CLIENT_SECRET. Without them the eBay step is skipped.
-EBAY_ID = os.environ.get("EBAY_CLIENT_ID", "").strip()
+EBAY_ID = os.environ.get("EBAY_CLIENT_ID", "").strip() if PROFILE == "kira" else ""
 EBAY_SECRET = os.environ.get("EBAY_CLIENT_SECRET", "").strip()
 EBAY_EVERY_HOURS = 12    # eBay allows 5,000 searches a day; twice a day keeps well under it
 EBAY_TOKEN_URL = "https://api.ebay.com/identity/v1/oauth2/token"
@@ -185,6 +210,10 @@ def short_abbr(rule, name):
     if rule["tab"] == "Vending":
         m = re.search(r"(?:Series|Sheet)\s*(\d+)", name, re.I)
         return f"Vend {m.group(1)}" if m else "Vend"
+    if PROFILE == "kira":
+        if name.startswith("McDonald"):
+            return "McDonald's"
+        return KIRA_ABBR.get(name, rule["abbr"])
     return rule["abbr"]
 
 

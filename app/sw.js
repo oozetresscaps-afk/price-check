@@ -1,6 +1,6 @@
 /* Offline support: app files and prices load from the phone first,
    then update in the background whenever there is a connection. */
-const VERSION = "v18";
+const VERSION = "v19";
 const SHELL = `shell-${VERSION}`;
 const DATA = "data";
 const IMG = "img";
@@ -29,7 +29,7 @@ self.addEventListener("install", (e) => {
 self.addEventListener("activate", (e) => {
   e.waitUntil((async () => {
     const keep = [SHELL, DATA, IMG];
-    for (const k of await caches.keys()) if (!keep.includes(k)) await caches.delete(k);
+    for (const k of await caches.keys()) if (!keep.includes(k) && !k.startsWith("kira-")) await caches.delete(k);   // leave kira's caches alone
     await self.clients.claim();
   })());
 });
@@ -37,6 +37,7 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin) return;
+  if (url.pathname.includes("/kira/")) return;   // kira is a separate app with its own offline worker
 
   if (url.pathname.endsWith("/data/prices.json")) {
     e.respondWith(url.searchParams.has("fresh") ? freshData(e.request) : savedData());

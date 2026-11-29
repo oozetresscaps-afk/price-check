@@ -30,9 +30,14 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Pull TCGplayer prices and last sold (and eBay, if its keys are saved)
+      - name: Pull TCGplayer prices and last sold for showy
+        run: python scripts/update_prices.py
+
+      - name: Pull TCGplayer and eBay prices for kira (Japanese exclusives)
+        continue-on-error: true   # if kira's refresh fails, showy still publishes
         run: python scripts/update_prices.py
         env:
+          PROFILE: kira
           EBAY_CLIENT_ID: ${{ secrets.EBAY_CLIENT_ID }}
           EBAY_CLIENT_SECRET: ${{ secrets.EBAY_CLIENT_SECRET }}
 
@@ -40,7 +45,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-          git add app/data app/img
+          git add app/data app/img app/kira/data app/kira/img
           if git diff --cached --quiet; then
             echo "No price changes"
           else
